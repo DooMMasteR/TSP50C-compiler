@@ -1,0 +1,113 @@
+# tsp50cc — C Compiler, ASM10 Assembler & Simulator for TI TSP50C0x/1x
+
+A zero-dependency Python 3 C compiler targeting the Texas Instruments **TSP50C0x/1x** 8-bit speech-synthesizer microcontroller family, emitting **TI ASM10-compatible `.asm` assembly** alongside a built-in two-pass ASM10 assembler and cycle-accurate hardware simulator.
+
+## Supported Targets
+
+| Target (`-t`) | ROM | GP RAM | I/O Base | Special Features |
+|---|---|---|---|---|
+| `tsp50c04` | 4 KB | `0x10..0x3F` (48 B) | `0x80` | — |
+| `tsp50c06` | 6 KB | `0x10..0x3F` (48 B) | `0x80` | — |
+| `tsp50c10` | 8 KB | `0x10..0x7F` (112 B) | `0x80` | — |
+| `tsp50c11` *(default)* | 16 KB | `0x10..0x7F` (112 B) | `0x80` | — |
+| `tsp50c12` | 16 KB | `0x10..0x7F` (112 B) | `0xF0` | 24-byte `LCD_RAM` (`0x80..0x97`) + `LCD_CONTRAST` (`0x98`) |
+| `tsp50c13` | 8 KB | `0x10..0x3F` (48 B) | `0x80` | — |
+| `tsp50c14` | 16 KB | `0x10..0x3F` (48 B) | `0x80` | — |
+| `tsp50c19` | 32 KB | `0x10..0x3F` (48 B) | `0x80` | 4-block banked ROM (`PB2`/`PB3`), 4-bit Port B |
+
+## Quick Start
+
+```bash
+# Compile C to TI ASM10 assembly (default target: tsp50c11)
+.venv/bin/python -m tsp50cc examples/hello_world.c -o build/hello_world.asm
+
+# Compile, assemble to ROM binary + listing, and run in the simulator
+.venv/bin/python -m tsp50cc examples/hello_world.c -o build/hello_world.asm --bin --sim -v
+
+# Target TSP50C12 with LCD support
+.venv/bin/python -m tsp50cc examples/lcd_c12.c -t tsp50c12 -o build/lcd_c12.asm --bin --sim -v
+
+# List all supported targets
+.venv/bin/python -m tsp50cc --list-targets
+```
+
+## Running the Hello World Example in the Simulator
+
+[`examples/hello_world.c`](examples/hello_world.c) stores `"Hello, World!"` in ROM, configures Port A as an 8-bit output port (`PA_DDR = 0xFF`), streams each character onto `PA_DOR`, and counts the transmitted bytes in `chars_sent`:
+
+```bash
+.venv/bin/python -m tsp50cc examples/hello_world.c -o build/hello_world.asm --bin --sim -v
+```
+
+- `--bin` writes `build/hello_world.bin` (raw 16 KB ROM image) and `build/hello_world.lst` (ASM10 listing) alongside `build/hello_world.asm`.
+- `-v` prints ROM and GP RAM usage.
+- `--sim` executes the assembled ROM from reset (`0x0000`) until `main()` returns and `SETOFF` halts the CPU (or `--max-cycles N`, default `100000`), printing final machine state:
+
+```text
+[tsp50c11] wrote build/hello_world.asm | ROM: 99/16384 bytes | GP RAM: 8/112 bytes
+SIM[tsp50c11] halted=True cycles=1328 A=0x0000 (A8=0) B=0x000D X=0x15 PA_DOR=0x21 PB_DOR=0x00
+```
+
+Here `halted=True` confirms `main()` completed and hit `SETOFF`, and `PA_DOR=0x21` is ASCII `'!'` (the final byte written to Port A).
+
+### Inspecting Port A Output & RAM via Python
+
+To observe every character written to `PA_DOR` and inspect RAM variables step-by-step, drive [`Simulator`](tsp50cc/simulator.py) directly from Python:
+
+```bash
+.venv/bin/python -c '
+from pathlib import Path
+from tsp50cc.cli import compile_c
+from tsp50cc.simulator import Simulator
+
+out = compile_c(Path("examples/hello_world.c").read_text(), do_assemble=True)
+chars_sym = next(s for s in out.program.globals if s.name == "chars_sent")
+chars_addr = out.ram.symbol_addrs[chars_sym.sym_id]
+
+sim = Simulator(out.assembly.rom, out.target)
+prev_count = 0
+streamed = bytearray()
+
+while sim.step() and sim.state.cycles < 100_000:
+    count = sim.ram[chars_addr]
+    if count != prev_count:
+        streamed.append(sim.state.pa_dor)
+        prev_count = count
+
+print(f"halted={sim.state.halted} cycles={sim.state.cycles} chars_sent={sim.ram[chars_addr]}")
+print(f"Port A output: {streamed.decode()}")
+'
+```
+
+Expected output:
+
+```text
+halted=True cycles=1328 chars_sent=13
+Port A output: Hello, World!
+```
+
+## Supported C Subset & Extensions
+
+- **Types**: `void`, `uint8_t`/`unsigned char`, `int8_t`/`signed char`/`int`, `_Bool`/`bool` (via `<tsp50c.h>`), `const`/`volatile`, 1-D arrays, pointers to RAM, `enum`, `typedef`.
+- **Control Flow**: `if`/`else`, `while`, `do`/`while`, `for`, `switch`/`case`/`default`, `break`, `continue`, `goto`/labels, `return`, ternary `?:`, short-circuit `&&`/`||`.
+- **Storage & Memory**:
+  - `const` arrays & string literals are automatically placed in ROM and read via `LUAA` (including automatic `PB2`/`PB3` bank switching on `tsp50c19`).
+  - Function parameters and locals are statically overlaid across disjoint call-tree branches (`main` pool + separate Level-1 and Level-2 ISR pools).
+  - Recursion is rejected at compile time, and the 3-level hardware `CALL`/ISR stack limit is statically checked.
+- **Hardware Extensions**:
+  - `__interrupt(vec)` (`INT2_TIMER`, `INT1_PB1`, `INT1_LPC`, `INT1_PCM`, or raw vector address `0x10..0x1E` step 2). Level-2 ISRs automatically save/restore `A`, `B`, and `X` in software.
+  - `__at(addr)` fixed RAM/synth-RAM placement.
+  - `__asm("...")` inline ASM10 instructions.
+  - Intrinsics: `__set_mode(v)`, `__set_timer(v)`, `__get_timer()`, `__set_prescale(v)`, `__set_synth(lo)`, `__set_synth14(hi, lo)`, `__synth_write12(idx, hi4, lo8)`, `__rand()`, `__setoff()`, `__nop()`, `__rom_read(hi, lo)`, `__rom_init_stream(hi, lo)`, `__rom_get_bits(n)`.
+
+## Architecture Notes Handled Automatically
+
+- **Conditional Branches**: `BR`, `SBR`, and `CALL` execute only when `SF == 1` (`tsp50cc` tracks `SF` across instructions and inserts `INTGR` when needed).
+- **RETI Erratum**: Unused interrupt vectors jump to `_ISRRET` (`CLA; RETI`), never placing `RETI` directly at a vector slot.
+- **Reserved TI Test ROM**: Assembler validates that emitted code/data never overlaps device-specific reserved test ROM addresses.
+
+## Running Tests
+
+```bash
+.venv/bin/python -m unittest discover -s tests -v
+```

@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tsp50cc"
+version = "0.1.0"
+description = "C compiler, ASM10 assembler, and simulator for the Texas Instruments TSP50C0x/1x family"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+tsp50cc = "tsp50cc.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["tsp50cc*"]
