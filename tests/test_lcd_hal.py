@@ -4,7 +4,6 @@ from pathlib import Path
 import unittest
 
 from tsp50cc.cli import compile_c
-from tsp50cc.extrom_compiler import build_bootloader_rom, compile_c_to_extrom
 from tsp50cc.simulator import Simulator
 
 
@@ -164,8 +163,8 @@ class TestLcdAndHal(unittest.TestCase):
         self.assertEqual(st.excitation_reg, (0x2A << 8) | 0x11)
         self.assertEqual(st.dac_reg, (0x07 << 8) | 0x89)
 
-    def test_c12_lcd_hal_example_and_extrom_app_compatibility(self) -> None:
-        # 1. Native firmware run of examples/c12_lcd_hal.c
+    def test_c12_lcd_hal_example(self) -> None:
+        # Native firmware run of examples/c12_lcd_hal.c
         ex_src = (ROOT / "examples" / "c12_lcd_hal.c").read_text(encoding="utf-8")
         out = compile_c(ex_src, target_name="tsp50c12", do_assemble=True)
         assert out.assembly is not None
@@ -178,34 +177,6 @@ class TestLcdAndHal(unittest.TestCase):
         self.assertEqual(sim.ram[0x80 + 23] & 0x80, 0x80)  # seg 191
         self.assertEqual(st.pa_dor, 0xBC)
         self.assertEqual(sim.ram[0x02], 0x345)
-
-        # 2. Same <lcd.h> + <hal.h> functions running via external ROM bytecode VM (--extrom-app)
-        #    PA5/PA6 are preserved across extrom_init_mode bus cycles (PA0..4, PA7 are the ExtROM bus)
-        ext_src = r"""
-        #include <tsp50c.h>
-        void main(void) {
-            lcd_init(7);
-            lcd_print_hex(0, 0x42);
-            lcd_set_com_seg(1, 10, true);
-            hal_gpio_pa_pin_mode(5, true, false);
-            hal_gpio_pa_pin_mode(6, true, false);
-            hal_gpio_pa_pin_write(5, true);
-            hal_gpio_pa_pin_write(6, true);
-            hal_synth_write12(3, 0x05, 0x67);
-        }
-        """
-        boot = build_bootloader_rom("tsp50c12")
-        app = compile_c_to_extrom(ext_src, target_name="tsp50c12")
-        assert boot.assembly is not None
-        sim_ext = Simulator(boot.assembly.rom, app.target, ext_rom=bytes(app.rom))
-        st_ext = sim_ext.run(max_cycles=200_000)
-        self.assertTrue(st_ext.halted)
-        self.assertEqual(st_ext.a & 0xFF, 0)
-        self.assertEqual(sim_ext.ram[0x98], 7)
-        self.assertEqual(list(sim_ext.ram[0x80:0x82]), [0x66, 0x5B])  # "42"
-        self.assertEqual(sim_ext.ram[0x80 + 5] & 0x02, 0x02)         # com 1, seg 10
-        self.assertEqual(st_ext.pa_dor & 0x60, 0x60)
-        self.assertEqual(sim_ext.ram[0x03], 0x567)
 
 
 if __name__ == "__main__":

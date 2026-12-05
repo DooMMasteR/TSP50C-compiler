@@ -5,7 +5,6 @@ import unittest
 
 from tsp50cc import Simulator, dac_log_to_pcm8
 from tsp50cc.cli import compile_c
-from tsp50cc.extrom_compiler import build_bootloader_rom, compile_c_to_extrom
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -172,7 +171,7 @@ class TestSynth(unittest.TestCase):
         # Melody: C5 (2 cycles) + REST (0) + G5 (2 cycles) + trailing 0
         self.assertEqual(pcm[26:], [80, -80, 80, -80, 0, 80, -80, 80, -80, 0])
 
-    def test_synth_demo_example_and_extrom_app(self) -> None:
+    def test_synth_demo_example(self) -> None:
         demo_src = (ROOT / "examples" / "synth_demo.c").read_text(encoding="utf-8")
         out = compile_c(demo_src, target_name="tsp50c11", do_assemble=True)
         assert out.assembly is not None
@@ -184,45 +183,6 @@ class TestSynth(unittest.TestCase):
         pcm = dac_log_to_pcm8(sim.dac_log)
         self.assertGreater(len(pcm), 50)
         self.assertEqual(pcm[-1], 0)
-
-        # Also verify <synth.h> works inside an external ROM bytecode application (--extrom-app)
-        ext_src = r"""
-        #include <tsp50c.h>
-        uint8_t hi[2];
-        uint8_t lo[2];
-
-        const uint8_t melody[4] = {
-            SYNTH_NOTE_C5, 1,
-            SYNTH_NOTE_G5, 1,
-        };
-
-        void main(void) {
-            synth_init(0);
-            hi[0] = 0x03; lo[0] = 0x21;
-            hi[1] = 0x09; lo[1] = 0x42;
-            synth_load_params(1, 2, hi, lo);
-            synth_set_pitch14(0, 0x05, 0x67);
-            synth_tone_square(0, 2, 50, 0);
-            synth_noise(6, 0, 1, 0);
-            SYNTH_PLAY_MELODY_ROM(melody, 2, 70, 0);
-        }
-        """
-        boot = build_bootloader_rom("tsp50c11")
-        app = compile_c_to_extrom(ext_src, target_name="tsp50c11")
-        assert boot.assembly is not None
-        sim_ext = Simulator(boot.assembly.rom, app.target, ext_rom=bytes(app.rom))
-        st_ext = sim_ext.run(max_cycles=1_500_000)
-        self.assertTrue(st_ext.halted)
-        self.assertEqual(st_ext.a & 0xFF, 0)
-        self.assertEqual(sim_ext.ram[0x01], 0x321)
-        self.assertEqual(sim_ext.ram[0x02], 0x942)
-        self.assertEqual(st_ext.pitch_reg, 0x0567)
-
-        ext_pcm = dac_log_to_pcm8(sim_ext.dac_log)
-        # init(0) + square(50,-50,50,-50,0) + noise(6+0) + melody(70,-70,70,-70,0)
-        self.assertEqual(ext_pcm[0:6], [0, 50, -50, 50, -50, 0])
-        self.assertEqual(len(set(ext_pcm[6:12])), 6)
-        self.assertEqual(ext_pcm[12:], [0, 70, -70, 70, -70, 0])
 
 
 if __name__ == "__main__":

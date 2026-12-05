@@ -18,12 +18,6 @@ from .audio_tool import (
 from .assembler import AssemblerError, AssemblyResult, assemble
 from .codegen import CodegenError, CodeGenerator
 from .decompiler import DecompileError, decompile_rom, disassemble_rom
-from .extrom_compiler import (
-    ExtRomCompileError,
-    build_bootloader_rom,
-    compile_c_to_extrom,
-    pack_extrom_indirect,
-)
 from .lexer import LexerError, tokenize
 from .parser import ParseError, Parser
 from .preprocessor import Preprocessor, PreprocessorError
@@ -134,28 +128,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sim", action="store_true", help="Assemble and run inside the built-in hardware simulator")
     parser.add_argument("--max-cycles", type=int, default=100_000, help="Max cycles for --sim (default: 100000)")
     parser.add_argument("--ext-rom", help="External TSP60C18/81 ROM binary file to attach during --sim")
-    parser.add_argument(
-        "--extrom-app",
-        action="store_true",
-        help="Compile C source into an external ROM bytecode image (.bin) for extrom_loader",
-    )
-    parser.add_argument(
-        "--extrom-ram",
-        type=int,
-        default=None,
-        help="Override VM RAM limit in bytes for --extrom-app (must match bootloader EXTLDR_RAM_SIZE)",
-    )
-    parser.add_argument(
-        "--extrom-indirect",
-        action="store_true",
-        help="Wrap --extrom-app output behind a TSP60C18/81 indirect pointer table",
-    )
-    parser.add_argument(
-        "--extrom-slot",
-        type=int,
-        default=None,
-        help="Indirect pointer table slot index for --extrom-app (implies --extrom-indirect)",
-    )
     parser.add_argument("--disasm", action="store_true", help="Disassemble raw ROM dump (.bin) to TI ASM10")
     parser.add_argument("--decompile", action="store_true", help="Decompile raw ROM dump (.bin) to C")
     parser.add_argument("--audio", action="store_true", help="Convert input audio file(s) (WAV, MP3, etc.) to ROM format")
@@ -211,65 +183,6 @@ def main(argv: list[str] | None = None) -> int:
     if not in_path.is_file():
         print(f"tsp50cc: error: file not found: {in_path}", file=sys.stderr)
         return 1
-
-    if args.extrom_app:
-        target_name = args.target or DEFAULT_TARGET
-        defines = dict(_parse_define(d) for d in args.define)
-        out_bin = Path(args.output) if args.output else in_path.with_suffix(".ext.bin")
-        try:
-            ext_out = compile_c_to_extrom(
-                in_path.read_text(encoding="utf-8"),
-                target_name=target_name,
-                filename=str(in_path),
-                include_dirs=args.include,
-                defines=defines,
-                vm_ram_size=args.extrom_ram,
-            )
-        except ExtRomCompileError as exc:
-            print(f"tsp50cc: {exc}", file=sys.stderr)
-            return 1
-
-        out_bin.parent.mkdir(parents=True, exist_ok=True)
-        ext_rom_data = ext_out.rom
-        slot = 0
-        if args.extrom_indirect or args.extrom_slot is not None:
-            slot = 0 if args.extrom_slot is None else args.extrom_slot
-            if slot < 0 or slot > 127:
-                print("tsp50cc: error: --extrom-slot must be in range 0..127", file=sys.stderr)
-                return 1
-            ext_rom_data = pack_extrom_indirect(ext_out.rom, slot=slot)
-        out_bin.write_bytes(ext_rom_data)
-        if ext_out.warnings:
-            for w in ext_out.warnings:
-                print(w, file=sys.stderr)
-        if args.verbose:
-            mode_info = f"indirect slot={slot}" if (args.extrom_indirect or args.extrom_slot is not None) else "direct"
-            print(
-                f"[{ext_out.target.name}] wrote {out_bin} | "
-                f"ExtROM ({mode_info}): {len(ext_rom_data)} bytes (code={ext_out.code_bytes}, data={ext_out.data_bytes}) | "
-                f"VM RAM: {ext_out.vm_ram_used}/{ext_out.vm_ram_limit} bytes",
-                file=sys.stderr,
-            )
-        if args.sim:
-            try:
-                boot = build_bootloader_rom(
-                    target_name=target_name,
-                    base_hi=0,
-                    base_lo=(slot * 2) if (args.extrom_indirect or args.extrom_slot is not None) else 0,
-                    ram_size=args.extrom_ram,
-                )
-            except CompileError as exc:
-                print(f"tsp50cc: {exc}", file=sys.stderr)
-                return 1
-            assert boot.assembly is not None
-            sim = Simulator(boot.assembly.rom, ext_out.target, ext_rom=bytes(ext_rom_data))
-            st = sim.run(max_cycles=args.max_cycles)
-            print(
-                f"SIM[{ext_out.target.name}+extrom-loader] halted={st.halted} cycles={st.cycles} "
-                f"A=0x{st.a:04X} (A8={st.a & 0xFF}) B=0x{st.b:04X} X=0x{st.x:02X} "
-                f"PA_DOR=0x{st.pa_dor:02X} PB_DOR=0x{st.pb_dor:02X}"
-            )
-        return 0
 
     if args.decompile or args.disasm:
         try:
