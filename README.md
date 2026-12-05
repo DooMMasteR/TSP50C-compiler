@@ -27,6 +27,15 @@ A zero-dependency Python 3 C compiler targeting the Texas Instruments **TSP50C0x
 # Run in the simulator with an external TSP60C18/81 ROM attached
 .venv/bin/python -m tsp50cc my_prog.c -o build/my_prog.asm --sim --ext-rom voice.bin
 
+# Build the fixed mask-ROM external loader firmware once (uses <extrom_loader.h>)
+.venv/bin/python -m tsp50cc examples/extrom_bootloader.c -o build/extrom_bootloader.asm --bin -v
+
+# Compile a C application into a T5EL external ROM bytecode image and run via the loader
+.venv/bin/python -m tsp50cc examples/extrom_app.c --extrom-app -o build/extrom_app.bin --sim -v
+
+# Wrap a T5EL image behind a TSP60C18/81 indirect pointer table (slot 2) and run via dynamic fallback
+.venv/bin/python -m tsp50cc examples/extrom_app.c --extrom-app --extrom-indirect --extrom-slot 2 -o build/extrom_app_ind.bin --sim -v
+
 # Target TSP50C12 with LCD support
 .venv/bin/python -m tsp50cc examples/lcd_c12.c -t tsp50c12 -o build/lcd_c12.asm --bin --sim -v
 
@@ -114,7 +123,8 @@ Port A output: Hello, World!
   - `__at(addr)` fixed RAM/synth-RAM placement.
   - `__asm("...")` inline ASM10 instructions.
   - Intrinsics: `__set_mode(v)`, `__set_timer(v)`, `__get_timer()`, `__set_prescale(v)`, `__set_synth(lo)`, `__set_synth14(hi, lo)`, `__synth_write12(idx, hi4, lo8)`, `__rand()`, `__setoff()`, `__nop()`, `__rom_read(hi, lo)`, `__rom_init_stream(hi, lo)`, `__rom_get_bits(n)`, `__rom_addr_hi(arr)`, `__rom_addr_lo(arr)`.
-  - **External ROM (`TSP60C18` / `TSP60C81`)**: [`<extrom.h>`](include/extrom.h) (included automatically via [`<tsp50c.h>`](include/tsp50c.h)) provides `extrom_init(addr_hi, addr_lo)`, `extrom_init_mode(mode_flags, addr_hi, addr_lo)`, `extrom_init_indirect8(idx)`, `extrom_init_indirect8_mode(mode_flags, idx)`, `extrom_get_byte()`, and `extrom_disable(mode_flags)` using the standard `PB0` (`STR`), `PB1` (`R/W`), `PA0..PA3` (`C0..C3`), `PA4` (`A0`), and `PA7` (`SRCK`) wiring and `MODE_EXTROM` 4-bit `GET` protocol. Attach an external ROM image in the simulator via `--ext-rom <file.bin>` or `Simulator(..., ext_rom=...)`.
+  - **External ROM (`TSP60C18` / `TSP60C81`)**: [`<extrom.h>`](include/extrom.h) (included automatically via [`<tsp50c.h>`](include/tsp50c.h)) provides 16-bit direct addressing (`extrom_init(addr_hi, addr_lo)`, `extrom_init_mode(mode_flags, addr_hi, addr_lo)`), 8-bit indirect addressing (`extrom_init_indirect8(idx)`, `extrom_init_indirect8_mode(mode_flags, idx)`), 16-bit indirect addressing (`extrom_init_indirect16(ptr_hi, ptr_lo)`, `extrom_init_indirect16_mode(mode_flags, ptr_hi, ptr_lo)`), `extrom_get_byte()`, and `extrom_disable(mode_flags)` using the standard `PB0` (`STR`), `PB1` (`R/W`), `PA0..PA3` (`C0..C3`), `PA4` (`A0`), and `PA7` (`SRCK`) wiring and `MODE_EXTROM` 4-bit `GET` protocol. Attach an external ROM image in the simulator via `--ext-rom <file.bin>` or `Simulator(..., ext_rom=...)`.
+  - **External ROM Bootloader / Loader VM**: [`<extrom_loader.h>`](include/extrom_loader.h) (included via [`<tsp50c.h>`](include/tsp50c.h)) provides `extrom_loader_run()`, `extrom_loader_run_at(base_hi, base_lo)`, and `extrom_loader_run_indirect8(idx)`, a mask-ROM bytecode VM so a fixed-mask TSP50C chip can execute swappable programs directly from external ROM (see [`examples/extrom_bootloader.c`](examples/extrom_bootloader.c)). `extrom_loader_run_at(base_hi, base_lo)` probes direct mode first for the `T5EL\x01` header and, if absent, dynamically switches to indirect mode (`extrom_init_indirect8_mode` when `base_hi == 0` or `extrom_init_indirect16_mode` when `base_hi != 0`), re-validating `T5EL\x01` at the resolved target address and relocating jumps/calls/const-reads/audio seeks relative to that target. Compile C applications straight to a `T5EL` external ROM `.bin` with `--extrom-app` (optionally `--extrom-indirect` / `--extrom-slot N` to pack behind an indirect pointer table, `--sim` to test on the bootloader, or `--extrom-ram N` to match custom `EXTLDR_RAM_SIZE` builds); supports globals/locals/pointers/arrays, control flow, `const` tables, I/O/LCD/synth/timer intrinsics, and `AUDIO_PLAY_ROM_PCM8` / `AUDIO_PLAY_ROM_DPCM4` audio playback (see [`examples/extrom_app.c`](examples/extrom_app.c)).
   - **Sample Audio Playback & Converter**: [`<audio.h>`](include/audio.h) (included via [`<tsp50c.h>`](include/tsp50c.h)) provides `audio_dac_write_pcm8(s)`, `audio_dac_silence()`, `audio_pcm_start(mode)`, `audio_pcm_stop(mode)`, `audio_dpcm4_step(pred, nib)`, internal ROM players `AUDIO_PLAY_ROM_PCM8(arr, len, delay)` / `AUDIO_PLAY_ROM_DPCM4(arr, nsamples, delay)`, and external ROM players `audio_play_extrom_pcm8(...)` / `audio_play_extrom_dpcm4(...)` (see [`examples/audio_sample.c`](examples/audio_sample.c)). Convert WAV files natively (or MP3/OGG/FLAC/etc. via `ffmpeg`) with `--audio` or `python -m tsp50cc.audio_tool` into `c` (`.h`), `extrom` (`.bin` + `--header`), `asm` (`BYTE`/`RBYTE`), or `raw` formats using `pcm8` or 2x-compact `dpcm4` encoding.
 
 ## Architecture Notes Handled Automatically

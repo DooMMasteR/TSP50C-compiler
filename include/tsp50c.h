@@ -54,5 +54,6 @@ typedef unsigned char bool;
 
 #include <extrom.h>
 #include <audio.h>
+#include <extrom_loader.h>
 
 #endif /* _TSP50C_H_ */

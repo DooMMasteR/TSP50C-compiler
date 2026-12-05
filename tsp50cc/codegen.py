@@ -333,14 +333,49 @@ class CodeGenerator:
 
         self._emit_startup_init()
 
-        ordered_funcs = ["main"] + [fn for fn in self.program.functions if fn != "main"]
-        for fn in ordered_funcs:
-            af = self.program.functions[fn]
-            if not (af.reachable_from_main or af.reachable_from_isr):
-                continue
-            self._emit_function(af)
+        reachable = [
+            fn
+            for fn, af in self.program.functions.items()
+            if af.reachable_from_main or af.reachable_from_isr
+        ]
+        leaves = [
+            fn
+            for fn in reachable
+            if fn != "main" and not self.program.functions[fn].callees and self.program.functions[fn].decl.interrupt_vector is None
+        ]
+        mains = ["main"] if "main" in reachable else []
+        others = [fn for fn in reachable if fn not in leaves and fn not in mains]
+        # Order remaining non-leaf functions bottom-up (callees before callers)
+        ordered_others: list[str] = []
+        seen_others: set[str] = set()
 
+        def _visit_other(fn: str) -> None:
+            if fn in seen_others:
+                return
+            seen_others.add(fn)
+            for callee in sorted(self.program.functions[fn].callees):
+                if callee in others:
+                    _visit_other(callee)
+            ordered_others.append(fn)
+
+        for fn in others:
+            _visit_other(fn)
+
+        # Buffer functions first so _needed_helpers_* is populated, then place runtime
+        # helpers and leaves before main/larger functions so 12-bit CALL targets stay <= 0x0FFF.
+        saved_lines = self.lines
+        self.lines = []
+        for fn in leaves + mains + ordered_others:
+            self._emit_function(self.program.functions[fn])
+        func_lines = self.lines
+
+        self.lines = []
         self._emit_runtime_helpers()
+        helper_lines = self.lines
+
+        self.lines = saved_lines
+        self.lines.extend(helper_lines)
+        self.lines.extend(func_lines)
 
         if self.program.rom_consts:
             self._emit(comment="ROM constant data")

@@ -12,6 +12,13 @@ from .audio_tool import (
 )
 from .assembler import AssemblyResult, assemble
 from .decompiler import DecompileResult, DisassemblyResult, decompile_rom, disassemble_rom
+from .extrom_compiler import (
+    ExtRomCompileError,
+    ExtRomCompileOutput,
+    build_bootloader_rom,
+    compile_c_to_extrom,
+    pack_extrom_indirect,
+)
 from .simulator import SimState, Simulator
 from .targets import DEFAULT_TARGET, TARGETS, TargetSpec, get_target
 
@@ -23,13 +30,17 @@ __all__ = [
     "DecompileResult",
     "DisassemblyResult",
     "EncodedClip",
+    "ExtRomCompileError",
+    "ExtRomCompileOutput",
     "SimState",
     "Simulator",
     "TARGETS",
     "TargetSpec",
     "__version__",
     "assemble",
+    "build_bootloader_rom",
     "build_extrom_image",
+    "compile_c_to_extrom",
     "convert_audio_file",
     "dac_log_to_pcm8",
     "decompile_rom",
@@ -38,5 +49,6 @@ __all__ = [
     "format_c_header",
     "format_extrom_header",
     "get_target",
+    "pack_extrom_indirect",
     "write_wav",
 ]

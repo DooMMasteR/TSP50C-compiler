@@ -123,6 +123,59 @@ static void extrom_init_indirect8_mode(uint8_t mode_flags, uint8_t table_index) 
 
 #define extrom_init_indirect8(idx) extrom_init_indirect8_mode(0, (idx))
 
+/* Initialize TSP60C18/81 in 16-bit indirect mode using pointer at byte address (ptr_hi << 8) | ptr_lo. */
+static void extrom_init_indirect16_mode(uint8_t mode_flags, uint8_t ptr_hi, uint8_t ptr_lo) {
+    uint8_t pb_base = PB_DOR & 0xFC;
+
+    PA_DDR = (PA_DDR & 0x7F) | 0x80;
+    PA_DOR = (PA_DOR & 0x7F) | 0x80;
+    PB_DOR = pb_base | 0x03;
+    PB_DDR = (PB_DDR & 0xFC) | 0x03;
+
+    __set_mode(mode_flags | MODE_EXTROM);
+    PB_DOR = pb_base | 0x01;
+    PB_DOR = pb_base | 0x00;
+    PB_DOR = pb_base | 0x01;
+    PB_DOR = pb_base | 0x03;
+
+    __rom_init_stream(0, 0);
+
+    PA_DDR = PA_DDR | 0x9F;
+
+    uint8_t n0 = (ptr_lo >> 1) & 0x0F;
+    uint8_t n1 = ((ptr_lo >> 5) & 0x07) + ((ptr_hi & 0x01) << 3);
+    uint8_t n2 = (ptr_hi >> 1) & 0x0F;
+    uint8_t n3 = (ptr_hi >> 5) & 0x07;
+    uint8_t pa_base = (PA_DOR & 0x60) | 0x80;
+
+    /* A0 = 0 on nibbles 0..2, A0 = 1 on nibble 3 (Table 6-9 / Table 6-10) */
+    PA_DOR = pa_base + n0;
+    PB_DOR = pb_base | 0x00;
+    PB_DOR = pb_base | 0x01;
+
+    PA_DOR = pa_base + n1;
+    PB_DOR = pb_base | 0x00;
+    PB_DOR = pb_base | 0x01;
+
+    PA_DOR = pa_base + n2;
+    PB_DOR = pb_base | 0x00;
+    PB_DOR = pb_base | 0x01;
+
+    PA_DOR = (uint8_t)(pa_base + 0x10) + n3;
+    PB_DOR = pb_base | 0x00;
+    PB_DOR = pb_base | 0x01;
+
+    PA_DDR = PA_DDR & 0xF0;
+    PB_DOR = pb_base | 0x03;
+
+    __nop(); __nop(); __nop(); __nop();
+    __nop(); __nop(); __nop(); __nop();
+    __rom_get_bits(2);
+    __rom_get_bits(2);
+}
+
+#define extrom_init_indirect16(ptr_hi, ptr_lo) extrom_init_indirect16_mode(0, (ptr_hi), (ptr_lo))
+
 /* Read 1 byte from external ROM via two legal 4-bit GET operations. */
 static uint8_t extrom_get_byte(void) {
     uint8_t hi = __rom_get_bits(4);

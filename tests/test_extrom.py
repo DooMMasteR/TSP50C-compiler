@@ -91,6 +91,41 @@ class TestExternalRom(unittest.TestCase):
         self.assertEqual(sim.ram[sym["IND0"]], 0xDE)
         self.assertEqual(sim.ram[sym["IND1"]], 0xAD)
 
+    def test_extrom_indirect16_mode(self):
+        # 16-bit pointer at byte 0x0204 (word 0x0102) points to word 0x0300 (byte 0x0600)
+        ext_rom = bytearray(2048)
+        ext_rom[0x0204] = 0x03
+        ext_rom[0x0205] = 0x00
+        ext_rom[0x0600] = 0xCA
+        ext_rom[0x0601] = 0xFE
+        ext_rom[0x0602] = 0xBA
+        ext_rom[0x0603] = 0xBE
+
+        src = """
+        #include <tsp50c.h>
+        volatile uint8_t b0, b1, b2, b3;
+
+        void main(void) {
+            extrom_init_indirect16(0x02, 0x04);
+            b0 = extrom_get_byte();
+            b1 = extrom_get_byte();
+            b2 = extrom_get_byte();
+            b3 = extrom_get_byte();
+            extrom_disable(0);
+        }
+        """
+        out = compile_c(src, target_name="tsp50c11", do_assemble=True)
+        assert out.assembly is not None
+        sim = Simulator(out.assembly.rom, out.target, ext_rom=bytes(ext_rom))
+        sim.run(max_cycles=100_000)
+
+        self.assertTrue(sim.state.halted)
+        sym = out.assembly.symbols
+        self.assertEqual(sim.ram[sym["B0"]], 0xCA)
+        self.assertEqual(sim.ram[sym["B1"]], 0xFE)
+        self.assertEqual(sim.ram[sym["B2"]], 0xBA)
+        self.assertEqual(sim.ram[sym["B3"]], 0xBE)
+
     def test_extrom_get_over_4_bits_raises_and_ramrom_takes_priority(self):
         # Per TI Table 6-11: RAMROM=1 overrides EXTROM=1 -> reads RAM (and allows GET 8).
         # Per TI Section 6.9.2: GET 5..8 in EXTROM mode (RAMROM=0, EXTROM=1) is invalid.
