@@ -52,6 +52,8 @@ typedef unsigned char bool;
 #define INT1_LPC         VEC_INT1_LPC
 #define INT1_PCM         VEC_INT1_PCM
 
+#include <hal.h>
+#include <lcd.h>
 #include <extrom.h>
 #include <audio.h>
 #include <extrom_loader.h>

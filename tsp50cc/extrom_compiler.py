@@ -164,13 +164,13 @@ def allocate_vm_ram(program: AnalyzedProgram, vm_ram_limit: int, reserve_tmp: in
     def frame_size(af: AnalyzedFunction) -> int:
         return sum(s.ctype.size_bytes() for s in frame_syms(af))
 
-    # Build caller map over reachable functions
-    callers: dict[str, set[str]] = {fn: set() for fn in program.functions}
-    for fn, af in program.functions.items():
-        if not af.reachable_from_main:
-            continue
-        for callee in af.callees:
-            callers[callee].add(fn)
+    # Build caller map over reachable functions only
+    reachable_fns = {fn for fn, af in program.functions.items() if af.reachable_from_main}
+    callers: dict[str, set[str]] = {fn: set() for fn in reachable_fns}
+    for fn in reachable_fns:
+        for callee in program.functions[fn].callees:
+            if callee in callers:
+                callers[callee].add(fn)
 
     indegree = {fn: len(cs) for fn, cs in callers.items()}
     queue = [fn for fn, deg in indegree.items() if deg == 0]
@@ -179,9 +179,10 @@ def allocate_vm_ram(program: AnalyzedProgram, vm_ram_limit: int, reserve_tmp: in
         cur = queue.pop(0)
         topo.append(cur)
         for callee in program.functions[cur].callees:
-            indegree[callee] -= 1
-            if indegree[callee] == 0:
-                queue.append(callee)
+            if callee in indegree:
+                indegree[callee] -= 1
+                if indegree[callee] == 0:
+                    queue.append(callee)
 
     frame_offset: dict[str, int] = {}
     peak = cursor
