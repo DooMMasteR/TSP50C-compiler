@@ -10,6 +10,7 @@ from pathlib import Path
 from . import __version__
 from .assembler import AssemblerError, AssemblyResult, assemble
 from .codegen import CodegenError, CodeGenerator
+from .decompiler import DecompileError, decompile_rom, disassemble_rom
 from .lexer import LexerError, tokenize
 from .parser import ParseError, Parser
 from .preprocessor import Preprocessor, PreprocessorError
@@ -103,22 +104,24 @@ def _parse_define(item: str) -> tuple[str, str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="tsp50cc",
-        description="C compiler targeting TI TSP50C0x/1x family (ASM10 assembly output)",
+        description="C compiler, ASM10 assembler, decompiler, and simulator for TI TSP50C0x/1x",
     )
-    parser.add_argument("input", nargs="?", help="Input C source file (.c)")
+    parser.add_argument("input", nargs="?", help="Input C source (.c) or raw ROM dump (.bin)")
     parser.add_argument(
         "-t",
         "--target",
-        default=DEFAULT_TARGET,
+        default=None,
         choices=sorted(TARGETS),
-        help=f"Target TSP50C variant (default: {DEFAULT_TARGET})",
+        help=f"Target TSP50C variant (default: {DEFAULT_TARGET}, or inferred from ROM size)",
     )
-    parser.add_argument("-o", "--output", help="Output .asm file path")
+    parser.add_argument("-o", "--output", help="Output file path (.asm, or .c with --decompile)")
     parser.add_argument("-I", "--include", action="append", default=[], help="Add include directory")
     parser.add_argument("-D", "--define", action="append", default=[], help="Define preprocessor macro")
     parser.add_argument("--bin", action="store_true", help="Also assemble into .bin ROM image and .lst listing")
     parser.add_argument("--sim", action="store_true", help="Assemble and run inside the built-in hardware simulator")
     parser.add_argument("--max-cycles", type=int, default=100_000, help="Max cycles for --sim (default: 100000)")
+    parser.add_argument("--disasm", action="store_true", help="Disassemble raw ROM dump (.bin) to TI ASM10")
+    parser.add_argument("--decompile", action="store_true", help="Decompile raw ROM dump (.bin) to C")
     parser.add_argument("-v", "--verbose", action="store_true", help="Print RAM/ROM usage and warnings")
     parser.add_argument("--list-targets", action="store_true", help="List supported TSP50C targets and exit")
     parser.add_argument("--version", action="version", version=f"tsp50cc {__version__}")
@@ -137,13 +140,62 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if not args.input:
-        parser.error("Input C source file is required unless --list-targets is specified")
+        parser.error("Input file is required unless --list-targets is specified")
 
     in_path = Path(args.input)
     if not in_path.is_file():
         print(f"tsp50cc: error: file not found: {in_path}", file=sys.stderr)
         return 1
 
+    if args.decompile or args.disasm:
+        try:
+            if in_path.suffix.lower() == ".c":
+                compiled = compile_c(
+                    in_path.read_text(encoding="utf-8"),
+                    target_name=args.target or DEFAULT_TARGET,
+                    filename=str(in_path),
+                    include_dirs=args.include,
+                    defines=dict(_parse_define(d) for d in args.define),
+                    do_assemble=True,
+                )
+                assert compiled.assembly is not None
+                rom_bytes = bytes(compiled.assembly.rom)
+                target_arg: str | None = compiled.target.name
+            else:
+                rom_bytes = in_path.read_bytes()
+                target_arg = args.target
+
+            if args.decompile:
+                dec = decompile_rom(rom_bytes, target=target_arg)
+                text_out = dec.c_code
+                summary = (
+                    f"[{dec.target.name}] decompiled {len(rom_bytes)} bytes | "
+                    f"functions={len(dec.functions)} | data_regions={len(dec.data_regions)}"
+                )
+            else:
+                dis = disassemble_rom(rom_bytes, target=target_arg)
+                text_out = dis.asm
+                summary = (
+                    f"[{dis.target.name}] disassembled {len(rom_bytes)} bytes | "
+                    f"insns={len(dis.instructions)} | data_regions={len(dis.data_regions)}"
+                )
+        except (CompileError, DecompileError, ValueError) as exc:
+            print(f"tsp50cc: {exc}", file=sys.stderr)
+            return 1
+
+        if args.output:
+            out_path = Path(args.output)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(text_out, encoding="utf-8")
+            if args.verbose:
+                print(f"{summary} -> {out_path}", file=sys.stderr)
+        else:
+            if args.verbose:
+                print(summary, file=sys.stderr)
+            print(text_out, end="")
+        return 0
+
+    target_name = args.target or DEFAULT_TARGET
     defines = dict(_parse_define(d) for d in args.define)
     out_asm = Path(args.output) if args.output else in_path.with_suffix(".asm")
     need_asm = args.bin or args.sim or args.verbose
@@ -151,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = compile_c(
             in_path.read_text(encoding="utf-8"),
-            target_name=args.target,
+            target_name=target_name,
             filename=str(in_path),
             include_dirs=args.include,
             defines=defines,

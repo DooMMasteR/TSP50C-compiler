@@ -27,6 +27,12 @@ A zero-dependency Python 3 C compiler targeting the Texas Instruments **TSP50C0x
 # Target TSP50C12 with LCD support
 .venv/bin/python -m tsp50cc examples/lcd_c12.c -t tsp50c12 -o build/lcd_c12.asm --bin --sim -v
 
+# Disassemble a raw ROM dump (.bin) to TI ASM10
+.venv/bin/python -m tsp50cc build/hello_world.bin --disasm -o build/hello_world_dis.asm
+
+# Decompile a raw ROM dump (.bin) to C
+.venv/bin/python -m tsp50cc build/hello_world.bin --decompile -o build/hello_world_dec.c
+
 # List all supported targets
 .venv/bin/python -m tsp50cc --list-targets
 ```
