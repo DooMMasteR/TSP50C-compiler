@@ -2036,6 +2036,7 @@ class CodeGenerator:
         out: list[AsmLine] = []
         i = 0
         lines = self.lines
+        extsg_active = False
         while i < len(lines):
             cur = lines[i]
             # Remove `BR L` immediately followed by label `L`
@@ -2045,18 +2046,21 @@ class CodeGenerator:
                     i += 1
                     continue
             # Remove redundant `INTGR` immediately after an instruction that guarantees SF=1
+            # unless EXTSG is active and INTGR is required to restore integer mode (IF=1).
             if (
                 cur.op == "INTGR"
                 and not cur.label
+                and not extsg_active
                 and out
                 and out[-1].op in _SF_ALWAYS_ONE_OPS
                 and not (i + 1 < len(lines) and lines[i + 1].op in ("RETI",))
             ):
-                # Keep INTGR if next insn needs IF=1 after EXTSG? EXTSG always restores INTGR explicitly.
-                # Check if previous instruction wasn't EXTSG!
-                if out[-1].op != "EXTSG":
-                    i += 1
-                    continue
+                i += 1
+                continue
+            if cur.op == "EXTSG":
+                extsg_active = True
+            elif cur.op == "INTGR":
+                extsg_active = False
             out.append(cur)
             i += 1
         self.lines = out
