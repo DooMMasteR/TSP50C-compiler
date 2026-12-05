@@ -48,14 +48,17 @@ class SimState:
     pb_ddr: int = 0
     pb_dor: int = 0
     pb_per: int = 0
+    ext_byte_cursor: int = 0
+    ext_nibble_phase: int = 0  # 0 = upper nibble of byte, 1 = lower nibble
 
 
 class Simulator:
     """Simulates TSP50C0x/1x CPU, RAM, I/O ports, timer, LFSR, GET stream, and interrupts."""
 
-    def __init__(self, rom: bytes | bytearray, target: TargetSpec):
+    def __init__(self, rom: bytes | bytearray, target: TargetSpec, ext_rom: bytes | bytearray | None = None):
         self.rom = bytes(rom)
         self.target = target
+        self.ext_rom = bytes(ext_rom) if ext_rom is not None else b""
         self.ram = [0] * 256
         self.stack: list[int] = []
 
@@ -85,6 +88,12 @@ class Simulator:
         self.dac_log: list[int] = []
         self.synth_log: list[int] = []
 
+        # External TSP60C18/81 ROM pin/address latch state
+        self._ext_prev_rw = 1
+        self._ext_prev_str = 1
+        self._ext_addr_nibbles: list[int] = []
+        self._ext_a0_samples: list[int] = []
+
     def reset(self) -> None:
         pb_ddr = 0x0C if self.target.banked_rom else 0
         self.state = SimState(pb_ddr=pb_ddr)
@@ -96,6 +105,10 @@ class Simulator:
         self._pending_int1_vec = None
         self._pending_int2_vec = None
         self._isr_level_stack.clear()
+        self._ext_prev_rw = 1
+        self._ext_prev_str = 1
+        self._ext_addr_nibbles.clear()
+        self._ext_a0_samples.clear()
 
     def set_port_a_in(self, val: int) -> None:
         self.port_a_in = val & 0xFF
@@ -139,6 +152,59 @@ class Simulator:
         if phys < len(self.rom):
             return self.rom[phys]
         return 0xFF
+
+    def read_ext_rom(self, byte_addr: int) -> int:
+        if 0 <= byte_addr < len(self.ext_rom):
+            return self.ext_rom[byte_addr]
+        return 0xFF
+
+    def _current_ext_pins(self) -> tuple[int, int]:
+        st = self.state
+        rw = ((st.pb_dor >> 1) & 1) if (st.pb_ddr & 0x02) else 1
+        str_pin = (st.pb_dor & 1) if (st.pb_ddr & 0x01) else 1
+        return rw, str_pin
+
+    def _update_ext_rom_pins(self) -> None:
+        st = self.state
+        rw, str_pin = self._current_ext_pins()
+        if (st.mode & 0x10) == 0:
+            self._ext_prev_rw = rw
+            self._ext_prev_str = str_pin
+            return
+
+        # Leaving address-load mode (R/W rising 0->1) or dummy read (STR falling while R/W==1) resets nibble latch
+        if (self._ext_prev_rw == 0 and rw == 1) or (self._ext_prev_str == 1 and str_pin == 0 and rw == 1):
+            self._ext_addr_nibbles.clear()
+            self._ext_a0_samples.clear()
+        elif self._ext_prev_str == 1 and str_pin == 0 and rw == 0 and (st.pa_ddr & 0x0F) == 0x0F:
+            nib = st.pa_dor & 0x0F
+            a0 = ((st.pa_dor >> 4) & 1) if (st.pa_ddr & 0x10) else 0
+            self._ext_addr_nibbles.append(nib)
+            self._ext_a0_samples.append(a0)
+
+            if len(self._ext_addr_nibbles) == 2 and a0 == 1:
+                # TSP60C18 8-bit indirect addressing mode (Table 6-9 / Section 6.8.5)
+                idx = (_ext := self._ext_addr_nibbles)[0] | (_ext[1] << 4)
+                ptr_byte = idx * 2
+                word_addr = (self.read_ext_rom(ptr_byte) << 8) | self.read_ext_rom(ptr_byte + 1)
+                st.ext_byte_cursor = word_addr * 2
+                st.ext_nibble_phase = 0
+                self._ext_addr_nibbles.clear()
+                self._ext_a0_samples.clear()
+            elif len(self._ext_addr_nibbles) == 4:
+                n0, n1, n2, n3 = self._ext_addr_nibbles
+                word_addr = n0 | (n1 << 4) | (n2 << 8) | (n3 << 12)
+                if self._ext_a0_samples[1] == 0 and self._ext_a0_samples[3] == 1:
+                    # TSP60C18/81 16-bit indirect addressing mode (Table 6-9 / Table 6-10)
+                    ptr_byte = word_addr * 2
+                    word_addr = (self.read_ext_rom(ptr_byte) << 8) | self.read_ext_rom(ptr_byte + 1)
+                st.ext_byte_cursor = word_addr * 2
+                st.ext_nibble_phase = 0
+                self._ext_addr_nibbles.clear()
+                self._ext_a0_samples.clear()
+
+        self._ext_prev_rw = rw
+        self._ext_prev_str = str_pin
 
     def read_ram(self, addr: int) -> tuple[int, int]:
         """Returns (bit_width, raw_value)."""
@@ -184,6 +250,8 @@ class Simulator:
                 self.state.pb_ddr = v8
             elif off == 7:
                 self.state.pb_dor = v8
+            if off in (2, 3, 6, 7):
+                self._update_ext_rom_pins()
             return
         if 0x00 <= addr <= 0x0F:
             self.ram[addr] = val & (0xFFF if allow_12 else 0xFFF)
@@ -351,7 +419,10 @@ class Simulator:
                 self.synth_log.append(st.pitch_reg)
             st.sf = True
         elif op == 0x1D:  # TAMODE
+            old_ext = (st.mode & 0x10) != 0
             st.mode = st.a & 0xFF
+            if not old_ext and (st.mode & 0x10) != 0:
+                self._ext_prev_rw, self._ext_prev_str = self._current_ext_pins()
             st.sf = True
         elif op == 0x1E:  # TATM
             st.timer = st.a & 0xFF
@@ -420,19 +491,38 @@ class Simulator:
         elif 0x30 <= op <= 0x37:  # GET N
             cyc = 2
             n = (op & 0x07) + 1
-            for _ in range(n):
-                if st.ps_bits_left == 0:
-                    if st.mode & 0x20:  # RAMROM
-                        _, v = self.read_ram(st.x)
-                        st.ps = v & 0xFF
-                    else:
-                        st.ps = self.read_rom(st.sar)
-                        st.sar = (st.sar + 1) & 0x3FFF
-                    st.ps_bits_left = 8
-                bit = st.ps & 1
-                st.ps >>= 1
-                st.ps_bits_left -= 1
-                st.a = ((st.a << 1) | bit) & 0x3FFF
+            if (st.mode & 0x30) == 0x10:  # EXTROM=1, RAMROM=0 (Table 6-11)
+                if n > 4:
+                    raise SimulatorError(f"GET {n} exceeds 4-bit limit in EXTROM mode (TSP60C18/81)")
+                for _ in range(n):
+                    if st.ps_bits_left == 0:
+                        b = self.read_ext_rom(st.ext_byte_cursor)
+                        if st.ext_nibble_phase == 0:
+                            st.ps = (b >> 4) & 0x0F
+                            st.ext_nibble_phase = 1
+                        else:
+                            st.ps = b & 0x0F
+                            st.ext_nibble_phase = 0
+                            st.ext_byte_cursor += 1
+                        st.ps_bits_left = 4
+                    bit = (st.ps >> 3) & 1
+                    st.ps = (st.ps << 1) & 0x0F
+                    st.ps_bits_left -= 1
+                    st.a = ((st.a << 1) | bit) & 0x3FFF
+            else:
+                for _ in range(n):
+                    if st.ps_bits_left == 0:
+                        if st.mode & 0x20:  # RAMROM
+                            _, v = self.read_ram(st.x)
+                            st.ps = v & 0xFF
+                        else:
+                            st.ps = self.read_rom(st.sar)
+                            st.sar = (st.sar + 1) & 0x3FFF
+                        st.ps_bits_left = 8
+                    bit = st.ps & 1
+                    st.ps >>= 1
+                    st.ps_bits_left -= 1
+                    st.a = ((st.a << 1) | bit) & 0x3FFF
             st.sf = st.ps_bits_left == 0
 
         elif op == 0x38:  # AXTM
@@ -555,10 +645,15 @@ class Simulator:
             st.sf = True
         elif op == 0x6C:  # LUAPS
             cyc = 2
-            st.sar = st.a & 0x3FFF
-            st.ps = self.read_rom(st.sar)
-            st.sar = (st.sar + 1) & 0x3FFF
-            st.ps_bits_left = 8
+            if (st.mode & 0x30) == 0x10:
+                # External ROM mode initializes 4-bit P/S pipeline with 1 dummy priming nibble
+                st.ps = 0
+                st.ps_bits_left = 4
+            else:
+                st.sar = st.a & 0x3FFF
+                st.ps = self.read_rom(st.sar)
+                st.sar = (st.sar + 1) & 0x3FFF
+                st.ps_bits_left = 8
             st.sf = True
         elif op == 0x6D:  # LUAB
             cyc = 2

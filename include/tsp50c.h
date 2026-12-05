@@ -52,4 +52,6 @@ typedef unsigned char bool;
 #define INT1_LPC         VEC_INT1_LPC
 #define INT1_PCM         VEC_INT1_PCM
 
+#include <extrom.h>
+
 #endif /* _TSP50C_H_ */

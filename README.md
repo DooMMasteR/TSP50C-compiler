@@ -24,6 +24,9 @@ A zero-dependency Python 3 C compiler targeting the Texas Instruments **TSP50C0x
 # Compile, assemble to ROM binary + listing, and run in the simulator
 .venv/bin/python -m tsp50cc examples/hello_world.c -o build/hello_world.asm --bin --sim -v
 
+# Run in the simulator with an external TSP60C18/81 ROM attached
+.venv/bin/python -m tsp50cc my_prog.c -o build/my_prog.asm --sim --ext-rom voice.bin
+
 # Target TSP50C12 with LCD support
 .venv/bin/python -m tsp50cc examples/lcd_c12.c -t tsp50c12 -o build/lcd_c12.asm --bin --sim -v
 
@@ -105,6 +108,7 @@ Port A output: Hello, World!
   - `__at(addr)` fixed RAM/synth-RAM placement.
   - `__asm("...")` inline ASM10 instructions.
   - Intrinsics: `__set_mode(v)`, `__set_timer(v)`, `__get_timer()`, `__set_prescale(v)`, `__set_synth(lo)`, `__set_synth14(hi, lo)`, `__synth_write12(idx, hi4, lo8)`, `__rand()`, `__setoff()`, `__nop()`, `__rom_read(hi, lo)`, `__rom_init_stream(hi, lo)`, `__rom_get_bits(n)`.
+  - **External ROM (`TSP60C18` / `TSP60C81`)**: [`<extrom.h>`](include/extrom.h) (included automatically via [`<tsp50c.h>`](include/tsp50c.h)) provides `extrom_init(addr_hi, addr_lo)`, `extrom_init_mode(mode_flags, addr_hi, addr_lo)`, `extrom_init_indirect8(idx)`, `extrom_init_indirect8_mode(mode_flags, idx)`, `extrom_get_byte()`, and `extrom_disable(mode_flags)` using the standard `PB0` (`STR`), `PB1` (`R/W`), `PA0..PA3` (`C0..C3`), `PA4` (`A0`), and `PA7` (`SRCK`) wiring and `MODE_EXTROM` 4-bit `GET` protocol. Attach an external ROM image in the simulator via `--ext-rom <file.bin>` or `Simulator(..., ext_rom=...)`.
 
 ## Architecture Notes Handled Automatically
 

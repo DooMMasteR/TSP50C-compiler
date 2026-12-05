@@ -120,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bin", action="store_true", help="Also assemble into .bin ROM image and .lst listing")
     parser.add_argument("--sim", action="store_true", help="Assemble and run inside the built-in hardware simulator")
     parser.add_argument("--max-cycles", type=int, default=100_000, help="Max cycles for --sim (default: 100000)")
+    parser.add_argument("--ext-rom", help="External TSP60C18/81 ROM binary file to attach during --sim")
     parser.add_argument("--disasm", action="store_true", help="Disassemble raw ROM dump (.bin) to TI ASM10")
     parser.add_argument("--decompile", action="store_true", help="Decompile raw ROM dump (.bin) to C")
     parser.add_argument("-v", "--verbose", action="store_true", help="Print RAM/ROM usage and warnings")
@@ -235,7 +236,14 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if args.sim and result.assembly is not None:
-        sim = Simulator(result.assembly.rom, result.target)
+        ext_rom_bytes: bytes | None = None
+        if args.ext_rom:
+            ext_path = Path(args.ext_rom)
+            if not ext_path.is_file():
+                print(f"tsp50cc: error: external ROM file not found: {ext_path}", file=sys.stderr)
+                return 1
+            ext_rom_bytes = ext_path.read_bytes()
+        sim = Simulator(result.assembly.rom, result.target, ext_rom=ext_rom_bytes)
         st = sim.run(max_cycles=args.max_cycles)
         print(
             f"SIM[{result.target.name}] halted={st.halted} cycles={st.cycles} "
