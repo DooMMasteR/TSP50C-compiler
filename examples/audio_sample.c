@@ -1,0 +1,11 @@
+/* Play a short 8-bit signed PCM sample stored in internal ROM */
+#include <tsp50c.h>
+
+const uint8_t CHIME_PCM8[16] = {
+    0x00, 0x2D, 0x55, 0x70, 0x78, 0x70, 0x55, 0x2D,
+    0x00, 0xD3, 0xAB, 0x90, 0x88, 0x90, 0xAB, 0xD3
+};
+
+void main(void) {
+    AUDIO_PLAY_ROM_PCM8(CHIME_PCM8, sizeof(CHIME_PCM8), 0);
+}

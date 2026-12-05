@@ -36,6 +36,12 @@ A zero-dependency Python 3 C compiler targeting the Texas Instruments **TSP50C0x
 # Decompile a raw ROM dump (.bin) to C
 .venv/bin/python -m tsp50cc build/hello_world.bin --decompile -o build/hello_world_dec.c
 
+# Convert a WAV/MP3/OGG/FLAC audio clip into an internal ROM C header
+.venv/bin/python -m tsp50cc --audio chime.wav --audio-codec dpcm4 --rate 8000 -o build/chime.h
+
+# Pack audio clips into a TSP60C18/81 external ROM binary + companion header
+.venv/bin/python -m tsp50cc --audio sfx1.wav sfx2.wav --audio-format extrom --audio-codec dpcm4 -o build/voice.bin --header build/voice.h
+
 # List all supported targets
 .venv/bin/python -m tsp50cc --list-targets
 ```
@@ -107,8 +113,9 @@ Port A output: Hello, World!
   - `__interrupt(vec)` (`INT2_TIMER`, `INT1_PB1`, `INT1_LPC`, `INT1_PCM`, or raw vector address `0x10..0x1E` step 2). Level-2 ISRs automatically save/restore `A`, `B`, and `X` in software.
   - `__at(addr)` fixed RAM/synth-RAM placement.
   - `__asm("...")` inline ASM10 instructions.
-  - Intrinsics: `__set_mode(v)`, `__set_timer(v)`, `__get_timer()`, `__set_prescale(v)`, `__set_synth(lo)`, `__set_synth14(hi, lo)`, `__synth_write12(idx, hi4, lo8)`, `__rand()`, `__setoff()`, `__nop()`, `__rom_read(hi, lo)`, `__rom_init_stream(hi, lo)`, `__rom_get_bits(n)`.
+  - Intrinsics: `__set_mode(v)`, `__set_timer(v)`, `__get_timer()`, `__set_prescale(v)`, `__set_synth(lo)`, `__set_synth14(hi, lo)`, `__synth_write12(idx, hi4, lo8)`, `__rand()`, `__setoff()`, `__nop()`, `__rom_read(hi, lo)`, `__rom_init_stream(hi, lo)`, `__rom_get_bits(n)`, `__rom_addr_hi(arr)`, `__rom_addr_lo(arr)`.
   - **External ROM (`TSP60C18` / `TSP60C81`)**: [`<extrom.h>`](include/extrom.h) (included automatically via [`<tsp50c.h>`](include/tsp50c.h)) provides `extrom_init(addr_hi, addr_lo)`, `extrom_init_mode(mode_flags, addr_hi, addr_lo)`, `extrom_init_indirect8(idx)`, `extrom_init_indirect8_mode(mode_flags, idx)`, `extrom_get_byte()`, and `extrom_disable(mode_flags)` using the standard `PB0` (`STR`), `PB1` (`R/W`), `PA0..PA3` (`C0..C3`), `PA4` (`A0`), and `PA7` (`SRCK`) wiring and `MODE_EXTROM` 4-bit `GET` protocol. Attach an external ROM image in the simulator via `--ext-rom <file.bin>` or `Simulator(..., ext_rom=...)`.
+  - **Sample Audio Playback & Converter**: [`<audio.h>`](include/audio.h) (included via [`<tsp50c.h>`](include/tsp50c.h)) provides `audio_dac_write_pcm8(s)`, `audio_dac_silence()`, `audio_pcm_start(mode)`, `audio_pcm_stop(mode)`, `audio_dpcm4_step(pred, nib)`, internal ROM players `AUDIO_PLAY_ROM_PCM8(arr, len, delay)` / `AUDIO_PLAY_ROM_DPCM4(arr, nsamples, delay)`, and external ROM players `audio_play_extrom_pcm8(...)` / `audio_play_extrom_dpcm4(...)` (see [`examples/audio_sample.c`](examples/audio_sample.c)). Convert WAV files natively (or MP3/OGG/FLAC/etc. via `ffmpeg`) with `--audio` or `python -m tsp50cc.audio_tool` into `c` (`.h`), `extrom` (`.bin` + `--header`), `asm` (`BYTE`/`RBYTE`), or `raw` formats using `pcm8` or 2x-compact `dpcm4` encoding.
 
 ## Architecture Notes Handled Automatically
 

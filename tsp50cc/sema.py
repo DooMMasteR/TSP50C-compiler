@@ -107,6 +107,8 @@ INTRINSICS: dict[str, tuple[CType, list[CType]]] = {
     "__rom_read": (TYPE_UINT8, [TYPE_UINT8, TYPE_UINT8]),
     "__rom_init_stream": (TYPE_VOID, [TYPE_UINT8, TYPE_UINT8]),
     "__rom_get_bits": (TYPE_UINT8, [TYPE_UINT8]),
+    "__rom_addr_hi": (TYPE_UINT8, [TYPE_UINT8]),
+    "__rom_addr_lo": (TYPE_UINT8, [TYPE_UINT8]),
 }
 
 
@@ -708,6 +710,13 @@ class SemanticAnalyzer:
                     n = self._eval_const_expr(expr.args[0])
                     if not (1 <= n <= 8):
                         raise SemanticError("__rom_get_bits(n) requires constant n in 1..8", expr.args[0].loc)
+                elif expr.callee in ("__rom_addr_hi", "__rom_addr_lo"):
+                    arg = expr.args[0]
+                    if not isinstance(arg, IdentExpr):
+                        raise SemanticError(f"{expr.callee}() requires a ROM const array identifier", arg.loc)
+                    sym = self.expr_symbols.get(id(arg))
+                    if sym is None or sym.scope_kind != "rom_const":
+                        raise SemanticError(f"{expr.callee}() requires a ROM const array identifier", arg.loc)
                 expr.inferred_type = ret_t
                 return ret_t
 

@@ -72,6 +72,7 @@ class Simulator:
         self.port_b_in = 0xFF
 
         self._prescale_cnt = 0
+        self._pcm_cnt = 30
         self._in_level1 = False
         self._in_level2 = False
         self._lvl1_save: tuple[int, int, int, bool, bool] = (0, 0, 0, False, False)
@@ -100,6 +101,7 @@ class Simulator:
         self.ram = [0] * 256
         self.stack.clear()
         self._prescale_cnt = 0
+        self._pcm_cnt = 30
         self._in_level1 = False
         self._in_level2 = False
         self._pending_int1_vec = None
@@ -303,6 +305,14 @@ class Simulator:
             else:
                 self._prescale_cnt -= 1
 
+            # PCM DAC refresh / Level-1 PCM interrupt every 30 instruction cycles (TI Manual §6.10.2)
+            if (self.state.mode & 0x06) == 0x04:
+                self._pcm_cnt -= 1
+                if self._pcm_cnt <= 0:
+                    self._pcm_cnt = 30
+                    if (self.state.mode & 0x01) and not self._in_level1:
+                        self._pending_int1_vec = 0x1E
+
     def _service_interrupts(self) -> bool:
         ena1 = bool(self.state.mode & 0x01)
         ena2 = bool(self.state.mode & 0x08)
@@ -420,9 +430,15 @@ class Simulator:
             st.sf = True
         elif op == 0x1D:  # TAMODE
             old_ext = (st.mode & 0x10) != 0
+            old_pcm = (st.mode & 0x06) == 0x04
             st.mode = st.a & 0xFF
             if not old_ext and (st.mode & 0x10) != 0:
                 self._ext_prev_rw, self._ext_prev_str = self._current_ext_pins()
+            new_pcm = (st.mode & 0x06) == 0x04
+            if not old_pcm and new_pcm:
+                self._pcm_cnt = 30
+            elif old_pcm and not new_pcm and self._pending_int1_vec == 0x1E:
+                self._pending_int1_vec = None
             st.sf = True
         elif op == 0x1E:  # TATM
             st.timer = st.a & 0xFF

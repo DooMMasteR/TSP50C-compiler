@@ -1653,6 +1653,17 @@ class CodeGenerator:
             self._emit("CLA")
             self._emit("GET", str(n))
             return
+        if name in ("__rom_addr_hi", "__rom_addr_lo"):
+            if want_result:
+                arg = args[0]
+                assert isinstance(arg, IdentExpr)
+                sym = self.program.expr_symbols[id(arg)]
+                lbl = self._rom_asm_labels[sym.sym_id]
+                if name == "__rom_addr_hi":
+                    self._emit("TCA", f"{lbl}/256")
+                else:
+                    self._emit("TCA", f"{lbl}&255")
+            return
 
     # --- Runtime Helpers ---
 

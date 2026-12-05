@@ -12,6 +12,7 @@ dependencies = []
 
 [project.scripts]
 tsp50cc = "tsp50cc.cli:main"
+tsp50cc-audio = "tsp50cc.audio_tool:main"
 
 [tool.setuptools.packages.find]
 include = ["tsp50cc*"]

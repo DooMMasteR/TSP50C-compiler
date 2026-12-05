@@ -8,6 +8,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import __version__
+from .audio_tool import (
+    DEFAULT_SAMPLE_RATE,
+    ENCODINGS as AUDIO_ENCODINGS,
+    FORMATS as AUDIO_FORMATS,
+    AudioConvertError,
+    run_audio_cli,
+)
 from .assembler import AssemblerError, AssemblyResult, assemble
 from .codegen import CodegenError, CodeGenerator
 from .decompiler import DecompileError, decompile_rom, disassemble_rom
@@ -106,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="tsp50cc",
         description="C compiler, ASM10 assembler, decompiler, and simulator for TI TSP50C0x/1x",
     )
-    parser.add_argument("input", nargs="?", help="Input C source (.c) or raw ROM dump (.bin)")
+    parser.add_argument("inputs", nargs="*", help="Input C source (.c), raw ROM dump (.bin), or audio file(s) with --audio")
     parser.add_argument(
         "-t",
         "--target",
@@ -114,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
         choices=sorted(TARGETS),
         help=f"Target TSP50C variant (default: {DEFAULT_TARGET}, or inferred from ROM size)",
     )
-    parser.add_argument("-o", "--output", help="Output file path (.asm, or .c with --decompile)")
+    parser.add_argument("-o", "--output", help="Output file path (.asm, .c with --decompile, or .h/.bin with --audio)")
     parser.add_argument("-I", "--include", action="append", default=[], help="Add include directory")
     parser.add_argument("-D", "--define", action="append", default=[], help="Define preprocessor macro")
     parser.add_argument("--bin", action="store_true", help="Also assemble into .bin ROM image and .lst listing")
@@ -123,6 +130,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ext-rom", help="External TSP60C18/81 ROM binary file to attach during --sim")
     parser.add_argument("--disasm", action="store_true", help="Disassemble raw ROM dump (.bin) to TI ASM10")
     parser.add_argument("--decompile", action="store_true", help="Decompile raw ROM dump (.bin) to C")
+    parser.add_argument("--audio", action="store_true", help="Convert input audio file(s) (WAV, MP3, etc.) to ROM format")
+    parser.add_argument("--audio-format", choices=AUDIO_FORMATS, default=None, help="Audio ROM format: c, extrom, asm, or raw")
+    parser.add_argument("--audio-codec", choices=AUDIO_ENCODINGS, default="pcm8", help="Audio codec: pcm8 or dpcm4 (default: pcm8)")
+    parser.add_argument("--rate", type=int, default=DEFAULT_SAMPLE_RATE, help=f"Audio target sample rate in Hz (default: {DEFAULT_SAMPLE_RATE})")
+    parser.add_argument("--name", help="Audio C/ASM symbol prefix (single input file)")
+    parser.add_argument("--header", help="Companion C header path when emitting extrom .bin with --audio")
+    parser.add_argument("--trim", action="store_true", help="Trim leading/trailing silence when converting audio")
+    parser.add_argument("--no-normalize", action="store_true", help="Keep original amplitude when converting audio")
+    parser.add_argument("--bit-reverse", action="store_true", help="Emit ASM10 RBYTE instead of BYTE with --audio-format asm")
     parser.add_argument("-v", "--verbose", action="store_true", help="Print RAM/ROM usage and warnings")
     parser.add_argument("--list-targets", action="store_true", help="List supported TSP50C targets and exit")
     parser.add_argument("--version", action="version", version=f"tsp50cc {__version__}")
@@ -140,10 +156,30 @@ def main(argv: list[str] | None = None) -> int:
             )
         return 0
 
-    if not args.input:
+    if args.audio:
+        if not args.inputs:
+            parser.error("--audio requires at least one input audio file")
+        try:
+            return run_audio_cli(
+                args.inputs,
+                output=args.output,
+                fmt=args.audio_format,
+                codec=args.audio_codec,
+                rate=args.rate,
+                name=args.name,
+                header=args.header,
+                trim=args.trim,
+                no_normalize=args.no_normalize,
+                bit_reverse=args.bit_reverse,
+            )
+        except AudioConvertError as exc:
+            print(f"tsp50cc: error: {exc}", file=sys.stderr)
+            return 1
+
+    if len(args.inputs) != 1:
         parser.error("Input file is required unless --list-targets is specified")
 
-    in_path = Path(args.input)
+    in_path = Path(args.inputs[0])
     if not in_path.is_file():
         print(f"tsp50cc: error: file not found: {in_path}", file=sys.stderr)
         return 1
